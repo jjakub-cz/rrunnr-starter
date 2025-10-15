@@ -1,0 +1,76 @@
+version: "2.10"
+
+# HTTP Server (webhook)
+server:
+  command: "php worker.php"
+  relay: "pipes"
+
+log:
+  level: ${RR_LOG_LEVEL|info}        # trace → debug → info → warn → error → fatal
+
+# network definition for the "server" part
+http:
+  address: 0.0.0.0:8080
+  pool.debug: true
+
+  pool:
+    num_workers: ${RR_WORK_WORKERS|4}               # = CPU cores  (fast webhook)
+    max_jobs: ${RR_WORK_MAX|4}                    # recycling to prevent leaks
+    idle_ttl: ${RR_WORK_IDLE_TTL|30s}
+    max_worker_memory: ${RR_WORK_MEM|128}           # MB (soft limit)
+    allocate_timeout: 3s                            # must be able to return 200 OK in time
+
+  middleware: ["headers", "static"]
+  
+  headers:
+    response:
+      X-Powered-By: "---"
+  static:    # https://docs.roadrunner.dev/docs/http/static
+    dir: "public"
+    forbid: [ ".php" ]
+    calculate_etag: false
+    weak: false
+    allow: [ ".ico"]
+
+
+metrics:
+  address: 127.0.0.1:2112
+
+# RPC bridge between HTTP <-> Jobs
+rpc:
+  listen: tcp://127.0.0.1:6001
+
+# Jobs Plugin
+jobs:
+  consume: ["my-internal-jobs"]          # consumer watches the queue
+
+  pipelines:
+    my-internal-jobs:
+      driver: memory
+      config: #{}                        # memory driver requires an empty block
+        prefetch: ${RR_JOBS_PREFETCH|2}  # how many tasks ahead
+
+  pool:                                   # background PHP processes
+    command: "php job.php"
+    num_workers: ${RR_JOBS_WORKERS|2}     # I/O-bound ⇒ can be 2× CPU
+    max_jobs: ${RR_JOBS_MAX|2}
+    idle_ttl:  ${RR_JOBS_IDLE_TTL|60s}
+    max_worker_memory: ${RR_JOBS_MEM|128}
+    supervisor:
+      watch_tick: 1s
+      max_worker_memory: ${RR_JOBS_MEM|128}
+      ttl: 0
+
+service:
+  endpoint-cron:
+    command: "php cron.php --base-url=http://127.0.0.1:8080"
+    process_num: 1
+    exec_timeout: 0s            # do not limit execution
+    remain_after_exit: true     # when it ends, RR restarts it
+    restart_sec: 1              # fast restart
+
+# KV store (for tokens), we don't use REDIS
+kv:
+  prewarm-kv:
+    driver: memory
+    config: {}                  # memory driver requires an empty block

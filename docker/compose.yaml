@@ -1,0 +1,17 @@
+services:
+  rrunnr-starter:
+    image: ghcr.io/jjakub-cz/rrunnr-kit:latest
+    container_name: rrunnr-starter
+    env_file:
+      - .env.example
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+    volumes:
+      - ../app/ext:/app/ext
+      - ../app/.rr.yaml:/app/.rr.yaml
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8080/api/server/status"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
